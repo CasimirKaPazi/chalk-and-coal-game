@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chalk &amp; Coal</title>
+  <meta name="claude:search" content="A two-player abstract strategy board game for one shared screen. Chalk and coal stones fill a hexagonal wooden board; players swap stones along straight lines and try to keep their stones connected to their own side. Includes a gemstone token that grants a double move, undo, and the rules.">
+
+  <style>
+    /* ===== Page-wide settings ===== */
+
+    :root {
+      color-scheme: light dark;
+
+      /* Page (first value: light mode, second: dark mode) */
+      --bg:    light-dark(#f6f5f1, #0b0b0b);
+      --ink:   light-dark(#141414, #ecebe6);
+      --muted: light-dark(#6d6b65, #8e8c86);
+      --line:  light-dark(#d8d5cd, #2b2b2b);
+
+      /* Board and stones */
+      --wood:   #c9a46c;
+      --chalk:  #efede6;   /* active chalk stone   */
+      --coal:   #1b1a19;   /* active coal stone    */
+      --chalk2: #cccac3;   /* inactive chalk stone */
+      --coal2:  #333231;   /* inactive coal stone  */
+      --gray:   #858483;   /* last-move marker     */
+      --mark:   #9b2335;   /* selection and move targets */
+      --blue:   #6c91c9;   /* gemstone             */
+    }
+    :root[data-theme=light] { color-scheme: light; }
+    :root[data-theme=dark]  { color-scheme: dark; }
+
+    * { box-sizing: border-box; min-width: 0; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.55 Georgia, "Times New Roman", serif;
+      overflow-x: clip;
+    }
+
+    main {
+      max-width: 540px;
+      margin: 0 auto;
+      padding: 24px 16px 56px;
+    }
+
+    button { font: inherit; color: inherit; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+
+    /* ===== Title, player rows, board, status ===== */
+
+    h1 {
+      font-weight: normal;
+      font-size: clamp(28px, 6vw, 36px);
+      line-height: 1.05;
+      text-align: center;
+      margin: 0 0 14px;
+      letter-spacing: .02em;
+    }
+
+    /* Player row above (chalk) and below (coal) the board */
+    .pl {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 48px;
+      padding: 0 6px;
+      color: var(--muted);
+      transition: color .2s;
+    }
+    .pl.on { color: var(--ink); }   /* player to move, or the winner */
+
+    .nm  { display: flex; align-items: center; gap: 10px; }
+    .tm  { font-style: italic; font-size: 14px; }
+    .cnt { font-size: 14px; margin-left: 4px; }
+
+    /* Small colour disk in front of the player's name */
+    .dot   { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+    .dot.w { background: var(--chalk); box-shadow: 0 0 0 1px #0003; }
+    .dot.b { background: var(--coal);  box-shadow: 0 0 0 1px #fff3; }
+
+    #board {
+      display: block;
+      width: 100%;
+      margin: 0 auto;
+      touch-action: manipulation;
+      user-select: none;
+    }
+
+    .stone            { cursor: default; }
+    .stone.c, .gem.c  { cursor: pointer; }   /* .c = clickable right now */
+    .gem:focus                 { outline: none; }
+    .gem:focus-visible path    { stroke: var(--ink); stroke-width: .05; }
+
+    /* Status line under the board */
+    #st   { text-align: center; min-height: 52px; margin: 10px 0 4px; }
+    #st b { font-weight: normal; font-style: italic; }
+    #msg  { color: var(--mark); font-size: 14px; display: block; }
+
+
+    /* ===== Buttons ===== */
+
+    .ctl {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin: 6px 0 30px;
+    }
+    .ctl button {
+      min-height: 44px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      background: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 15px;
+    }
+    .ctl button:hover         { border-color: var(--muted); }
+    .ctl button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+
+    /* ===== Rules ===== */
+
+    /* "--- Rules ---": the title sits in the divider line; clicking it folds the rules away.
+       The two lines are the ::before and ::after of the title. */
+    .rules summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      cursor: pointer;
+      font-size: 22px;
+      padding: 6px 0;
+      user-select: none;
+    }
+    .rules summary::-webkit-details-marker { display: none; }
+    .rules summary::before,
+    .rules summary::after {
+      content: "";
+      flex: 1;
+      border-top: 1px solid var(--line);
+    }
+    .rules summary:hover::before,
+    .rules summary:hover::after   { border-color: var(--muted); }
+    .rules summary:focus          { outline: none; }
+    .rules summary:focus-visible  { outline: 2px solid var(--ink); outline-offset: 4px; }
+    .rules[open] summary          { margin-bottom: 12px; }
+
+    .rules ol { padding-left: 1.3em; margin: 0; }
+    .rules li { margin: 0 0 10px; }
+    .rules p  { color: var(--muted); font-size: 14px; }
+  </style>
+</head>
+
+<body>
+<main>
+
+  <h1>Chalk &amp; Coal</h1>
+
+  <div class="pl" id="pw"></div>
+  <svg id="board" aria-label="Game board"></svg>
+  <div class="pl" id="pb"></div>
+  <div id="st"></div>
+
+  <div class="ctl">
+    <button id="undo">Undo</button>
+    <button id="new">New game</button>
+  </div>
+
+  <details class="rules" open>
+    <summary>Rules</summary>
+    <ol>
+      <li><i>Board.</i>
+        60 places in a hexagonal layout, 12 rows of 5. Every place holds a stone: 30 chalk (white)
+        in the top half, 30 coal (black) in the bottom half. Chalk's side is the top edge,
+        coal's side the bottom edge.</li>
+      <li><i>Active stones.</i>
+        A stone is active if an unbroken chain of its own colour connects it to its side.
+        Only active stones can move. Inactive stones are shown in grey.</li>
+      <li><i>Move.</i>
+        Swap one of your active stones with an opponent's stone on a straight line from it,
+        in any of the three directions and at any distance. Along the line the colour may change
+        only once: first your stones, then the opponent's, up to the one you take.
+        A move may not just swap back the two stones of the move before.</li>
+      <li><i>Turns.</i>
+        Chalk begins. Coal begins with the gemstone.</li>
+      <li><i>Gemstone.</i>
+        On your turn, before moving, you may play the gemstone. If you hold it, you move twice
+        in a row, then it passes to your opponent. If you don't hold it, you skip your turn,
+        your opponent moves again, and the gemstone comes to you.
+        A turn cannot be skipped right after a skip.</li>
+      <li><i>End.</i>
+        The game ends when a player is powerless. A player is powerless when they have no more
+        legal move left, or when their active stones can no longer bridge the gap to any of their
+        cut-off stones: with k active stones, none of their cut-off stones lies within k steps of
+        the active ones. A powerless player loses. If both become powerless with the same move,
+        the player with more active stones wins; the gemstone counts −½, so an equal count goes
+        to the player without it.</li>
+    </ol>
+    <p>To move, click one of your stones, then one of the marked targets. To play the gemstone,
+      click it before moving. The two stones of the last move are marked with a grey dot.</p>
+  </details>
+
+</main>
+
+
+<!-- ===== Game logic (no drawing, no page elements) ===== -->
+<script id="logic">
+  const ROWS = 12, COLS = 5, N = 60;
+  const W = 'w', B = 'b';
+  const NAME = { w: 'Chalk', b: 'Coal' };
+  const other = col => (col === W ? B : W);
+
+  // Places are numbered 0..59, row by row: index = row * COLS + column.
+  // Odd rows are shifted half a place to the right.
+  // For lines, places also get "axial" coordinates (q, r), in which the six
+  // directions of the hex grid are simple steps:
+  const DIRS = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+
+  // Axial (q, r) -> index, or -1 if outside the board.
+  function at(q, r) {
+    if (r < 0 || r >= ROWS) return -1;
+    const c = q + ((r - (r & 1)) >> 1);
+    return (c < 0 || c >= COLS) ? -1 : r * COLS + c;
+  }
+
+  // Precomputed for every place:
+  //   RAYS[i] = the 6 straight lines going out from i (each a list of places, nearest first)
+  //   NB[i]   = the neighbouring places
+  const RAYS = [], NB = [];
+  for (let i = 0; i < N; i++) {
+    const r = Math.floor(i / COLS), c = i % COLS;
+    const q = c - ((r - (r & 1)) >> 1);
+    RAYS[i] = [];
+    NB[i] = [];
+    for (const [dq, dr] of DIRS) {
+      const ray = [];
+      for (let k = 1; ; k++) {
+        const j = at(q + dq * k, r + dr * k);
+        if (j < 0) break;
+        ray.push(j);
+      }
+      RAYS[i].push(ray);
+      if (ray.length) NB[i].push(ray[0]);
+    }
+  }
+
+  // All stones of colour col connected to their side (chalk: top row, coal: bottom row).
+  function activeSet(bd, col) {
+    const base = (col === W) ? 0 : ROWS - 1;
+    const seen = new Set(), stack = [];
+    for (let c = 0; c < COLS; c++) {
+      const i = base * COLS + c;
+      if (bd[i] === col) { seen.add(i); stack.push(i); }
+    }
+    while (stack.length) {
+      const i = stack.pop();
+      for (const j of NB[i]) {
+        if (bd[j] === col && !seen.has(j)) { seen.add(j); stack.push(j); }
+      }
+    }
+    return seen;
+  }
+
+  // Targets for the stone at s: along each line, pass over own stones, then every stone
+  // of the first opponent run is a target; the line ends at the next own stone.
+  // `last` is the previous move's pair of places, which may not simply be swapped back.
+  function movesFor(s, col, bd, last) {
+    const out = [];
+    for (const ray of RAYS[s]) {
+      let opp = false;
+      for (const t of ray) {
+        if (bd[t] === col) {
+          if (opp) break;     // colour would change a second time
+          continue;
+        }
+        opp = true;
+        const isReversal = last && ((last[0] === s && last[1] === t) || (last[0] === t && last[1] === s));
+        if (isReversal) continue;
+        out.push(t);
+      }
+    }
+    return out;
+  }
+
+  function hasMove(bd, col) {
+    for (const s of activeSet(bd, col)) {
+      if (movesFor(s, col, bd, null).length) return true;
+    }
+    return false;
+  }
+
+  // Starting position: chalk fills the top half, coal the bottom half.
+  //   turn:     whose turn it is
+  //   gem:      who holds the gemstone
+  //   dbl:      double move in progress: 2 = first move pending, 1 = second move pending, 0 = none
+  //   lastSwap: the two places of the previous move
+  //   lastSkip: whether the previous turn was a skip (gemstone taken)
+  //   over:     null while playing, then { win, why }
+  function fresh() {
+    const board = [];
+    for (let i = 0; i < N; i++) board.push(i < N / 2 ? W : B);
+    return { board, turn: W, gem: B, dbl: 0, lastSwap: null, lastSkip: false, over: null };
+  }
+
+  // Active stones, minus ½ for the gemstone holder.
+  function score(S, col) {
+    return activeSet(S.board, col).size - (S.gem === col ? .5 : 0);
+  }
+
+  // pw / pb: whether chalk / coal is powerless.
+  function resolve(S, pw, pb) {
+    const sw = score(S, W), sb = score(S, B);
+    const fmt = x => String(Math.floor(x)) + (x % 1 ? '½' : '');
+    let win, why;
+    if (pw && pb) {
+      win = sw > sb ? W : B;
+      why = `Both powerless - Chalk ${fmt(sw)}, Coal ${fmt(sb)}.`;
+    } else {
+      win = pw ? B : W;
+      why = `${NAME[other(win)]} is powerless.`;
+    }
+    S.over = { win, why };
+  }
+
+  // Cut off: with k active stones, no cut-off stone of one's own lies within k steps
+  // of the active stones. A player whose 30 stones are all active is never cut off.
+  function cutOff(bd, col) {
+    const act = activeSet(bd, col), k = act.size;
+    if (k === N / 2) return false;
+    const seen = new Set(act);
+    let front = [...act];
+    for (let d = 1; d <= k && front.length; d++) {
+      const next = [];
+      for (const i of front) {
+        for (const j of NB[i]) {
+          if (seen.has(j)) continue;
+          seen.add(j);
+          if (bd[j] === col) return false;   // reachable stone of one's own
+          next.push(j);
+        }
+      }
+      front = next;
+    }
+    return true;
+  }
+
+  const powerless = (bd, col) => !hasMove(bd, col) || cutOff(bd, col);
+
+  function checkEnd(S) {
+    const pw = powerless(S.board, W), pb = powerless(S.board, B);
+    if (pw || pb) resolve(S, pw, pb);
+  }
+</script>
+
+
+<!-- ===== Drawing and input ===== -->
+<script>
+{
+  let S = fresh();     // game state
+  let sel = null;      // selected stone, or null
+  let hist = [];       // earlier states, for Undo
+  let msg = '';        // one-off message under the status line
+
+  const svg = document.getElementById('board');
+
+  // Board geometry, in units of one stone diameter.
+  const D  = 1;                     // stone diameter
+  const SP = 1.2;                   // distance between neighbouring stone centres (20% gap)
+  const H  = SP * Math.sqrt(3) / 2; // vertical distance between rows
+  const M  = .45;                   // margin between stones and board edge
+  const BW = 2 * M + D + 4.5 * SP;  // board width
+  const BH = 2 * M + D + 11 * H;    // board height
+  const GW = BW / 4;                // width of the gemstone column beside the board
+  svg.setAttribute('viewBox', `0 0 ${BW + GW} ${BH}`);
+
+  // Centre of place i.
+  const pos = i => {
+    const r = Math.floor(i / COLS), c = i % COLS;
+    return [M + D / 2 + (c + (r & 1) * .5) * SP, M + D / 2 + r * H];
+  };
+
+  const push = () => { hist.push(JSON.stringify(S)); };
+
+  function gemUsable() {
+    if (S.over) return false;
+    if (S.gem === S.turn) return S.dbl !== 1;   // holder: before the first move of the double
+    return !S.lastSkip;                         // other player: not right after a skip
+  }
+
+  function render() {
+    const act = { w: activeSet(S.board, W), b: activeSet(S.board, B) };
+    const targets = (sel !== null) ? movesFor(sel, S.turn, S.board, S.lastSwap) : [];
+
+    // Board
+    let h =
+      `<defs><clipPath id="bd"><rect width="${BW}" height="${BH}" rx=".5"/></clipPath></defs>` +
+      `<g clip-path="url(#bd)"><rect width="${BW}" height="${BH}" fill="var(--wood)"/></g>`;
+
+    // Stones
+    for (let i = 0; i < N; i++) {
+      const [x, y] = pos(i);
+      const col = S.board[i];
+      const isActive = act[col].has(i);
+      const clickable = !S.over && ((col === S.turn && isActive) || targets.includes(i));
+      const fill = (col === W) ? (isActive ? 'chalk' : 'chalk2') : (isActive ? 'coal' : 'coal2');
+      const outline = (col === W) ? ' stroke="#0003" stroke-width=".03"' : '';
+      h += `<circle class="stone${clickable ? ' c' : ''}" data-i="${i}" cx="${x}" cy="${y}" r=".5" fill="var(--${fill})"${outline}/>`;
+    }
+
+    // Last move: grey dot on both stones
+    if (S.lastSwap) {
+      for (const i of S.lastSwap) {
+        const [x, y] = pos(i);
+        h += `<circle cx="${x}" cy="${y}" r=".15" fill="var(--gray)" pointer-events="none"/>`;
+      }
+    }
+
+    // Selected stone: ring
+    if (sel !== null) {
+      const [x, y] = pos(sel);
+      h += `<circle cx="${x}" cy="${y}" r=".5" fill="none" stroke="var(--mark)" stroke-width=".09" pointer-events="none"/>`;
+    }
+
+    // Possible targets: dot
+    for (const t of targets) {
+      const [x, y] = pos(t);
+      h += `<circle cx="${x}" cy="${y}" r=".15" fill="var(--mark)" pointer-events="none"/>`;
+    }
+
+    // Gemstone: rhombus beside the board, level with the holder's side, a little taller than a stone.
+    const gx = BW + GW / 2;
+    const gy = (S.gem === W) ? pos(0)[1] : pos(N - 1)[1];
+    const gh = .62, gw = .42;   // half height, half width
+    const tip = S.over ? 'Gemstone'
+      : S.gem === S.turn
+        ? (S.dbl ? 'Gemstone played. Click again to cancel before the first move' : 'Play the gemstone: move twice')
+        : 'Play the gemstone: skip your turn and take it';
+    const playedRing = S.dbl ? ' stroke="var(--mark)" stroke-width=".07"' : '';
+    h +=
+      `<g class="gem${gemUsable() ? ' c' : ''}" data-gem="1" tabindex="0" role="button" aria-label="${tip}">` +
+        `<title>${tip}</title>` +
+        `<rect x="${gx - GW / 2}" y="${gy - .7}" width="${GW}" height="1.4" fill="transparent"/>` +   // larger click area
+        `<path d="M${gx} ${gy - gh} L${gx + gw} ${gy} L${gx} ${gy + gh} L${gx - gw} ${gy}Z" fill="var(--blue)"${playedRing}/>` +
+      `</g>`;
+
+    svg.innerHTML = h;
+
+    // Player rows
+    for (const col of [W, B]) {
+      const el = document.getElementById('p' + col);
+      const isTurn = !S.over && S.turn === col;
+      el.classList.toggle('on', isTurn || (S.over && S.over.win === col));
+      el.innerHTML =
+        `<div class="nm">` +
+          `<span class="dot ${col}"></span>` +
+          `<span class="cnt">${NAME[col]} · ${act[col].size} active</span>` +
+          (isTurn ? '<span class="tm">&nbsp;to move</span>' : '') +
+        `</div>`;
+    }
+
+    // Status line
+    let s;
+    if (S.over) {
+      s = `<b>${NAME[S.over.win]} wins.</b> ${S.over.why}`;
+    } else {
+      s = `${NAME[S.turn]} to move`;
+      if (S.dbl === 2) s += ' - gemstone: first of two moves';
+      else if (S.dbl === 1) s += ' - gemstone: second move';
+    }
+    document.getElementById('st').innerHTML = s + (msg ? `<span id="msg">${msg}</span>` : '');
+    msg = '';
+  }
+
+  function doMove(s, t) {
+    push();
+    const b = S.board;
+    [b[s], b[t]] = [b[t], b[s]];
+    S.lastSwap = [s, t];
+    S.lastSkip = false;
+
+    if (S.dbl === 2) {
+      S.dbl = 1;                    // first of two moves done, same player again
+    } else {
+      if (S.dbl === 1) {            // double move finished: gemstone passes on
+        S.dbl = 0;
+        S.gem = other(S.turn);
+      }
+      S.turn = other(S.turn);
+    }
+    sel = null;
+    checkEnd(S);
+    render();
+  }
+
+  function gemClick() {
+    if (S.over) return;
+
+    // Holder: switch the double move on (or off again before the first move)
+    if (S.gem === S.turn) {
+      if (S.dbl === 0) S.dbl = 2;
+      else if (S.dbl === 2) S.dbl = 0;
+      render();
+      return;
+    }
+
+    // Other player: skip the turn and take the gemstone
+    if (S.lastSkip) {
+      msg = 'A turn cannot be skipped right after a skip.';
+      render();
+      return;
+    }
+    push();
+    S.gem = S.turn;
+    S.turn = other(S.turn);
+    S.lastSkip = true;
+    sel = null;
+    render();
+  }
+
+  // Keyboard access to the gemstone
+  svg.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-gem]')) {
+      e.preventDefault();
+      gemClick();
+    }
+  });
+
+  // Clicks on the board: gemstone, a target of the selected stone, or one's own stone
+  svg.addEventListener('click', e => {
+    if (e.target.closest('[data-gem]')) { gemClick(); return; }
+
+    const el = e.target.closest('[data-i]');
+    if (!el || S.over) return;
+    const i = +el.dataset.i;
+
+    if (sel !== null && movesFor(sel, S.turn, S.board, S.lastSwap).includes(i)) {
+      doMove(sel, i);
+      return;
+    }
+    const ownActive = S.board[i] === S.turn && activeSet(S.board, S.turn).has(i);
+    if (ownActive && sel !== i) {
+      sel = i;
+      if (!movesFor(i, S.turn, S.board, S.lastSwap).length) msg = 'This stone has no legal move.';
+    } else {
+      sel = null;   // clicking elsewhere, or the selected stone again, deselects
+    }
+    render();
+  });
+
+  document.getElementById('undo').onclick = () => {
+    if (!hist.length) return;
+    S = JSON.parse(hist.pop());
+    sel = null;
+    render();
+  };
+
+  document.getElementById('new').onclick = () => {
+    push();
+    S = fresh();
+    sel = null;
+    render();
+  };
+
+  render();
+}
+</script>
+</body>
+</html>
