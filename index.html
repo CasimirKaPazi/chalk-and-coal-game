@@ -103,6 +103,7 @@
     #st   { text-align: center; min-height: 52px; margin: 10px 0 4px; }
     #st b { font-weight: normal; font-style: italic; }
     #msg  { color: var(--mark); font-size: 14px; display: block; }
+    #round { color: var(--muted); font-size: 14px; display: block; }
 
 
     /* ===== Buttons ===== */
@@ -204,6 +205,10 @@
         the active ones. A powerless player loses. If both become powerless with the same move,
         the player with more active stones wins; the gemstone counts −½, so an equal count goes
         to the player without it.</li>
+      <li><i>Round limit.</i>
+        The game lasts at most 60 rounds of two moves each (120 moves; a skipped turn does not
+        count, each move of a double move does). If no one is powerless by then, the game is
+        decided the same way: more active stones wins, the gemstone counting −½.</li>
     </ol>
     <p>To move, click one of your stones, then one of the marked targets. To play the gemstone,
       click it before moving. The two stones of the last move are marked with a grey dot.</p>
@@ -216,6 +221,8 @@
 <script id="logic">
   const ROWS = 12, COLS = 5, N = 60;
   const W = 'w', B = 'b';
+  const ROUNDS = 60;              // round limit
+  const MAX_MOVES = 2 * ROUNDS;   // a round is two moves; skips are not counted
   const NAME = { w: 'Chalk', b: 'Coal' };
   const other = col => (col === W ? B : W);
 
@@ -304,26 +311,30 @@
   //   dbl:      double move in progress: 2 = first move pending, 1 = second move pending, 0 = none
   //   lastSwap: the two places of the previous move
   //   lastSkip: whether the previous turn was a skip (gemstone taken)
+  //   moves:    number of moves made so far (skips not counted)
   //   over:     null while playing, then { win, why }
   function fresh() {
     const board = [];
     for (let i = 0; i < N; i++) board.push(i < N / 2 ? W : B);
-    return { board, turn: W, gem: B, dbl: 0, lastSwap: null, lastSkip: false, over: null };
+    return { board, turn: W, gem: B, dbl: 0, lastSwap: null, lastSkip: false, moves: 0, over: null };
   }
+
+  // Current round, 1..ROUNDS.
+  const round = S => Math.min(ROUNDS, Math.floor(S.moves / 2) + 1);
 
   // Active stones, minus ½ for the gemstone holder.
   function score(S, col) {
     return activeSet(S.board, col).size - (S.gem === col ? .5 : 0);
   }
 
-  // pw / pb: whether chalk / coal is powerless.
+  // pw / pb: whether chalk / coal is powerless. With neither powerless, the round limit was reached.
   function resolve(S, pw, pb) {
     const sw = score(S, W), sb = score(S, B);
     const fmt = x => String(Math.floor(x)) + (x % 1 ? '½' : '');
     let win, why;
-    if (pw && pb) {
+    if (pw === pb) {
       win = sw > sb ? W : B;
-      why = `Both powerless - Chalk ${fmt(sw)}, Coal ${fmt(sb)}.`;
+      why = `${pw ? 'Both powerless' : 'Round limit reached'} - Chalk ${fmt(sw)}, Coal ${fmt(sb)}.`;
     } else {
       win = pw ? B : W;
       why = `${NAME[other(win)]} is powerless.`;
@@ -357,7 +368,7 @@
 
   function checkEnd(S) {
     const pw = powerless(S.board, W), pb = powerless(S.board, B);
-    if (pw || pb) resolve(S, pw, pb);
+    if (pw || pb || S.moves >= MAX_MOVES) resolve(S, pw, pb);
   }
 </script>
 
@@ -476,6 +487,7 @@
       if (S.dbl === 2) s += ' - gemstone: first of two moves';
       else if (S.dbl === 1) s += ' - gemstone: second move';
     }
+    s += `<span id="round">Round ${round(S)} of ${ROUNDS}</span>`;
     document.getElementById('st').innerHTML = s + (msg ? `<span id="msg">${msg}</span>` : '');
     msg = '';
   }
@@ -486,6 +498,7 @@
     [b[s], b[t]] = [b[t], b[s]];
     S.lastSwap = [s, t];
     S.lastSkip = false;
+    S.moves++;
 
     if (S.dbl === 2) {
       S.dbl = 1;                    // first of two moves done, same player again
