@@ -179,36 +179,38 @@
   <details class="rules" open>
     <summary>Rules</summary>
     <ol>
-      <li><i>Board.</i>
+      <li><i>Board -</i>
         60 places in a hexagonal layout, 12 rows of 5. Every place holds a stone: 30 chalk (white)
         in the top half, 30 coal (black) in the bottom half. Chalk's side is the top edge,
         coal's side the bottom edge.</li>
-      <li><i>Active stones.</i>
+      <li><i>Active stones -</i>
         A stone is active if an unbroken chain of its own colour connects it to its side.
         Only active stones can move. Inactive stones are shown in grey.</li>
-      <li><i>Move.</i>
+      <li><i>Move -</i>
         Swap one of your active stones with an opponent's stone on a straight line from it,
         in any of the three directions and at any distance. Along the line the colour may change
         only once: first your stones, then the opponent's, up to the one you take.
         A move may not just swap back the two stones of the move before.</li>
-      <li><i>Turns.</i>
+      <li><i>Turns -</i>
         Chalk begins. Coal begins with the gemstone.</li>
-      <li><i>Gemstone.</i>
+      <li><i>Gemstone -</i>
         On your turn, before moving, you may play the gemstone. If you hold it, you move twice
         in a row, then it passes to your opponent. If you don't hold it, you skip your turn,
         your opponent moves again, and the gemstone comes to you.
         A turn cannot be skipped right after a skip.</li>
-      <li><i>End.</i>
+      <li><i>End -</i>
         The game ends when a player is powerless. A player is powerless when they have no more
         legal move left, or when their active stones can no longer bridge the gap to any of their
         cut-off stones: with k active stones, none of their cut-off stones lies within k steps of
-        the active ones. A powerless player loses. If both become powerless with the same move,
+        the active ones. A powerless player loses.</li>
+      <li><i>Draw -</i>
+        If both become powerless with the same move,
         the player with more active stones wins; the gemstone counts −½, so an equal count goes
         to the player without it.</li>
-      <li><i>Round limit.</i>
+      <li><i>Round limit -</i>
         The game lasts at most 60 rounds of two moves each (120 moves; a skipped turn does not
         count, each move of a double move does). If no one is powerless by then, the game is
-        decided the same way: more active stones wins, the gemstone counting −½.</li>
+        decided by the draw rule.</li>
     </ol>
     <p>To move, click one of your stones, then one of the marked targets. To play the gemstone,
       click it before moving. The two stones of the last move are marked with a grey dot.</p>
