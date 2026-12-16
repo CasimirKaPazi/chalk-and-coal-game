@@ -158,6 +158,19 @@
     .rules ol { padding-left: 1.3em; margin: 0; }
     .rules li { margin: 0 0 10px; }
     .rules p  { color: var(--muted); font-size: 14px; }
+
+    /* (on) (off) switch behind a rule: the chosen word in ink, the other muted; the rule greys out when off */
+    .tog button {
+      border: 0;
+      background: none;
+      padding: 0;
+      cursor: pointer;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .tog button.sel           { color: var(--ink); }
+    .tog button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+    .rule-off                 { color: var(--muted); }
   </style>
 </head>
 
@@ -174,6 +187,7 @@
   <div class="ctl">
     <button id="undo">Undo</button>
     <button id="new">New game</button>
+    <button id="mode">Opponent: human</button>
   </div>
 
   <details class="rules" open>
@@ -190,7 +204,8 @@
         Swap one of your active stones with an opponent's stone on a straight line from it,
         in any of the three directions and at any distance. Along the line the colour may change
         only once: first your stones, then the opponent's, up to the one you take.
-        A move may not just swap back the two stones of the move before.</li>
+        <span id="sb-rule">A move may not just swap back the two stones of the move before.</span>
+        <span class="tog"><button data-sb="on">(on)</button> <button data-sb="off">(off)</button></span></li>
       <li><i>Turns -</i>
         Chalk begins. Coal begins with the gemstone.</li>
       <li><i>Gemstone -</i>
@@ -214,6 +229,10 @@
     </ol>
     <p>To move, click one of your stones, then one of the marked targets. To play the gemstone,
       click it before moving. The two stones of the last move are marked with a grey dot.</p>
+    <p>The opponent button switches between two people at one screen, the bot playing Chalk and
+      the bot playing Coal; it can be switched in the middle of a game. The bot searches about
+      0.7 seconds per decision, judging positions by how many active stones each side has.
+      It also plays the gemstone. Undo takes back the bot's moves together with your last one.</p>
   </details>
 
 </main>
@@ -375,6 +394,164 @@
 </script>
 
 
+<!-- ===== Bot (no drawing) ===== -->
+<script id="bot">
+  // Monte Carlo tree search (UCT) without random play-outs: a newly reached position is judged
+  // by the difference in active stones. The search runs for BOT.ms per decision. Its actions are
+  // the legal swaps and, where allowed, playing the gemstone (double move) or skipping.
+  // On this board the bot needs no hidden information: everything is on the board.
+  const BOT = { ms: 700, C: 1.0, SCALE: 3 };
+  const A_DOUBLE = 9998, A_SKIP = 9999;
+
+  // Compact state: b[i] = 1 chalk, 0 coal; m = mover (1 chalk); g = gemstone holder;
+  // p = 0 normal, 1 second move of a double pending, 2 right after a skip, 3 gemstone played (first move pending);
+  // ls, lt = last swapped pair (-1 when the swap-back rule is off); mv = moves made; over = -1, or the winner.
+  function bActive(b, me) {
+    const seen = new Uint8Array(N), stack = [];
+    const base = me ? 0 : ROWS - 1;
+    let n = 0;
+    for (let c = 0; c < COLS; c++) {
+      const i = base * COLS + c;
+      if (b[i] === me) { seen[i] = 1; stack.push(i); n++; }
+    }
+    while (stack.length) {
+      const i = stack.pop();
+      for (const j of NB[i]) if (b[j] === me && !seen[j]) { seen[j] = 1; stack.push(j); n++; }
+    }
+    return [seen, n];
+  }
+
+  function bPowerless(b, me, seen, n) {
+    // no legal move?
+    let move = false;
+    for (let s = 0; s < N && !move; s++) {
+      if (!seen[s]) continue;
+      for (const ray of RAYS[s]) { if (ray.some(t => b[t] !== me)) { move = true; break; } }
+    }
+    if (!move) return true;
+    // cut off: no cut-off stone of one's own within n steps of the n active stones
+    if (n === N / 2) return false;
+    const reached = seen.slice();
+    let front = [];
+    for (let i = 0; i < N; i++) if (seen[i]) front.push(i);
+    for (let d = 1; d <= n && front.length; d++) {
+      const next = [];
+      for (const i of front) for (const j of NB[i]) {
+        if (reached[j]) continue;
+        reached[j] = 1;
+        if (b[j] === me) return false;
+        next.push(j);
+      }
+      front = next;
+    }
+    return true;
+  }
+
+  // Winner after a move (-1: none). Mirrors checkEnd/resolve of the page, round limit included.
+  function bTerm(st) {
+    const [sw, nw] = bActive(st.b, 1), [sb, nb] = bActive(st.b, 0);
+    const pw = bPowerless(st.b, 1, sw, nw), pb = bPowerless(st.b, 0, sb, nb);
+    if (pw !== pb) return pw ? 0 : 1;
+    if (pw || st.mv >= MAX_MOVES) return (2 * nw - (st.g === 1)) > (2 * nb - (st.g === 0)) ? 1 : 0;
+    return -1;
+  }
+
+  function bLegal(st) {
+    const out = [], me = st.m, [seen] = bActive(st.b, me);
+    for (let s = 0; s < N; s++) {
+      if (!seen[s]) continue;
+      for (const ray of RAYS[s]) {
+        let opp = false;
+        for (const t of ray) {
+          if (st.b[t] === me) { if (opp) break; continue; }
+          opp = true;
+          if ((s === st.ls && t === st.lt) || (s === st.lt && t === st.ls)) continue;
+          out.push(s * 64 + t);
+        }
+      }
+    }
+    if (st.p === 0) out.push(st.g === st.m ? A_DOUBLE : A_SKIP);
+    return out;
+  }
+
+  function bApply(st, a) {
+    if (a === A_DOUBLE) { st.p = 3; return; }
+    if (a === A_SKIP) { st.g = st.m; st.m = 1 - st.m; st.p = 2; return; }
+    const s = a >> 6, t = a & 63;
+    const x = st.b[s]; st.b[s] = st.b[t]; st.b[t] = x;
+    if (st.ls !== -2) { st.ls = s; st.lt = t; }     // -2: swap-back rule off
+    st.mv++;
+    if (st.p === 3) st.p = 1;
+    else if (st.p === 1) { st.g = 1 - st.m; st.m = 1 - st.m; st.p = 0; }
+    else { st.m = 1 - st.m; st.p = 0; }
+    st.over = bTerm(st);
+  }
+
+  const bClone = st => ({ ...st, b: st.b.slice() });
+
+  // Value of a running position for chalk, 0..1.
+  function bEval(st) {
+    const d = bActive(st.b, 1)[1] - bActive(st.b, 0)[1];
+    return 1 / (1 + Math.exp(-d / BOT.SCALE));
+  }
+
+  // The page's state -> compact state.
+  function toBot(S, noSwapBack) {
+    const b = new Uint8Array(N);
+    S.board.forEach((c, i) => { b[i] = c === W ? 1 : 0; });
+    const last = noSwapBack && S.lastSwap;
+    return { b, m: S.turn === W ? 1 : 0, g: S.gem === W ? 1 : 0,
+             p: S.dbl === 1 ? 1 : S.dbl === 2 ? 3 : S.lastSkip ? 2 : 0,
+             ls: last ? last[0] : (noSwapBack ? -1 : -2), lt: last ? last[1] : -1, mv: S.moves, over: -1 };
+  }
+
+  // The bot's decision: ['move', s, t], ['double'], ['skip'], or null when it has no action.
+  function botChoose(S, noSwapBack) {
+    const root = toBot(S, noSwapBack);
+    const nodes = [{ parent: -1, kids: [], act: -1, actor: -1, untried: bLegal(root), N: 0, W: 0 }];
+    if (!nodes[0].untried.length) return null;
+    const t0 = performance.now();
+    for (let it = 0; ; it++) {
+      if ((it & 63) === 0 && performance.now() - t0 > BOT.ms) break;
+      const s = bClone(root);
+      let v = 0;
+      // selection
+      while (!nodes[v].untried.length && nodes[v].kids.length && s.over < 0) {
+        const lnN = Math.log(nodes[v].N);
+        let best = -1, bc = -1;
+        for (const c of nodes[v].kids) {
+          const q = nodes[c].W / nodes[c].N + BOT.C * Math.sqrt(lnN / nodes[c].N);
+          if (q > best) { best = q; bc = c; }
+        }
+        bApply(s, nodes[bc].act); v = bc;
+      }
+      // expansion
+      if (s.over < 0 && nodes[v].untried.length) {
+        const u = nodes[v].untried, j = Math.floor(Math.random() * u.length), a = u[j];
+        u[j] = u[u.length - 1]; u.pop();
+        const actor = s.m;
+        bApply(s, a);
+        nodes.push({ parent: v, kids: [], act: a, actor, untried: s.over < 0 ? bLegal(s) : [], N: 0, W: 0 });
+        nodes[v].kids.push(nodes.length - 1);
+        v = nodes.length - 1;
+      }
+      // evaluation (value for chalk) and back-propagation
+      const r = s.over >= 0 ? s.over
+              : (!nodes[v].untried.length && !nodes[v].kids.length) ? (s.m === 1 ? 0 : 1)   // no action: mover loses
+              : bEval(s);
+      for (let x = v; x >= 0; x = nodes[x].parent) {
+        nodes[x].N++;
+        if (nodes[x].actor >= 0) nodes[x].W += nodes[x].actor === 1 ? r : 1 - r;
+      }
+    }
+    let best = nodes[0].kids[0];
+    for (const c of nodes[0].kids) if (nodes[c].N > nodes[best].N) best = c;
+    const a = nodes[best].act;
+    return a === A_DOUBLE ? ['double'] : a === A_SKIP ? ['skip'] : ['move', a >> 6, a & 63];
+  }
+</script>
+
+
 <!-- ===== Drawing and input ===== -->
 <script>
 {
@@ -403,6 +580,37 @@
 
   const push = () => { hist.push(JSON.stringify(S)); };
 
+  // Optional rule: no swapping back the two stones of the previous move.
+  let noSwapBack = true;
+  const lastBlocked = () => (noSwapBack ? S.lastSwap : null);
+
+  // Bot: null (two people at one screen), or the colour it plays.
+  let botSide = null;
+  let thinking = false;
+  const botTurn = () => botSide !== null && !S.over && S.turn === botSide;
+
+  // The bot acts whenever it is its turn; after a double move is armed it moves twice.
+  function botStep() {
+    if (!botTurn() || thinking) return;
+    thinking = true;
+    setTimeout(() => {
+      const a = botChoose(S, noSwapBack);
+      thinking = false;
+      if (!botTurn()) { render(); return; }           // mode or game changed meanwhile
+      if (!a) {
+        push();
+        S.over = { win: other(botSide), why: `${NAME[botSide]} (bot) has no legal action.` };
+        render();
+      } else if (a[0] === 'double') {
+        S.dbl = 2; render();
+      } else if (a[0] === 'skip') {
+        push(); S.gem = S.turn; S.turn = other(S.turn); S.lastSkip = true; sel = null; render();
+      } else {
+        doMove(a[1], a[2]);
+      }
+    }, 30);
+  }
+
   function gemUsable() {
     if (S.over) return false;
     if (S.gem === S.turn) return S.dbl !== 1;   // holder: before the first move of the double
@@ -411,7 +619,7 @@
 
   function render() {
     const act = { w: activeSet(S.board, W), b: activeSet(S.board, B) };
-    const targets = (sel !== null) ? movesFor(sel, S.turn, S.board, S.lastSwap) : [];
+    const targets = (sel !== null) ? movesFor(sel, S.turn, S.board, lastBlocked()) : [];
 
     // Board
     let h =
@@ -475,7 +683,7 @@
       el.innerHTML =
         `<div class="nm">` +
           `<span class="dot ${col}"></span>` +
-          `<span class="cnt">${NAME[col]} · ${act[col].size} active</span>` +
+          `<span class="cnt">${NAME[col]}${botSide === col ? ' (bot)' : ''} · ${act[col].size} active</span>` +
           (isTurn ? '<span class="tm">&nbsp;to move</span>' : '') +
         `</div>`;
     }
@@ -485,13 +693,14 @@
     if (S.over) {
       s = `<b>${NAME[S.over.win]} wins.</b> ${S.over.why}`;
     } else {
-      s = `${NAME[S.turn]} to move`;
+      s = botTurn() ? `${NAME[S.turn]} (bot) is thinking` : `${NAME[S.turn]} to move`;
       if (S.dbl === 2) s += ' - gemstone: first of two moves';
       else if (S.dbl === 1) s += ' - gemstone: second move';
     }
     s += `<span id="round">Round ${round(S)} of ${ROUNDS}</span>`;
     document.getElementById('st').innerHTML = s + (msg ? `<span id="msg">${msg}</span>` : '');
     msg = '';
+    botStep();
   }
 
   function doMove(s, t) {
@@ -517,7 +726,7 @@
   }
 
   function gemClick() {
-    if (S.over) return;
+    if (S.over || botTurn()) return;
 
     // Holder: switch the double move on (or off again before the first move)
     if (S.gem === S.turn) {
@@ -527,12 +736,14 @@
       return;
     }
 
-    // Other player: skip the turn and take the gemstone
+    // Other player: not right after a skip
     if (S.lastSkip) {
       msg = 'A turn cannot be skipped right after a skip.';
       render();
       return;
     }
+
+    // Other player: skip the turn and take the gemstone
     push();
     S.gem = S.turn;
     S.turn = other(S.turn);
@@ -554,33 +765,62 @@
     if (e.target.closest('[data-gem]')) { gemClick(); return; }
 
     const el = e.target.closest('[data-i]');
-    if (!el || S.over) return;
+    if (!el || S.over || botTurn()) return;
     const i = +el.dataset.i;
 
-    if (sel !== null && movesFor(sel, S.turn, S.board, S.lastSwap).includes(i)) {
+    if (sel !== null && movesFor(sel, S.turn, S.board, lastBlocked()).includes(i)) {
       doMove(sel, i);
       return;
     }
     const ownActive = S.board[i] === S.turn && activeSet(S.board, S.turn).has(i);
     if (ownActive && sel !== i) {
       sel = i;
-      if (!movesFor(i, S.turn, S.board, S.lastSwap).length) msg = 'This stone has no legal move.';
+      if (!movesFor(i, S.turn, S.board, lastBlocked()).length) msg = 'This stone has no legal move.';
     } else {
       sel = null;   // clicking elsewhere, or the selected stone again, deselects
     }
     render();
   });
 
+  // (on) (off) switch for the swap-back rule
+  function showSwapBackRule() {
+    document.getElementById('sb-rule').classList.toggle('rule-off', !noSwapBack);
+    for (const b of document.querySelectorAll('[data-sb]')) {
+      b.classList.toggle('sel', (b.dataset.sb === 'on') === noSwapBack);
+    }
+  }
+  for (const b of document.querySelectorAll('[data-sb]')) {
+    b.onclick = () => {
+      noSwapBack = (b.dataset.sb === 'on');
+      showSwapBackRule();
+      render();   // the selected stone's targets may change
+    };
+  }
+  showSwapBackRule();
+
+  // Undo: against the bot, go back to the last position where it was the human's turn.
   document.getElementById('undo').onclick = () => {
-    if (!hist.length) return;
+    if (!hist.length || thinking) return;
     S = JSON.parse(hist.pop());
+    while (botSide !== null && S.turn === botSide && hist.length) S = JSON.parse(hist.pop());
     sel = null;
     render();
   };
 
   document.getElementById('new').onclick = () => {
+    if (thinking) return;
     push();
     S = fresh();
+    sel = null;
+    render();
+  };
+
+  // Opponent: human -> bot plays Chalk -> bot plays Coal -> human
+  document.getElementById('mode').onclick = () => {
+    if (thinking) return;
+    botSide = botSide === null ? W : botSide === W ? B : null;
+    document.getElementById('mode').textContent =
+      botSide === null ? 'Opponent: human' : `Bot plays ${NAME[botSide]}`;
     sel = null;
     render();
   };
