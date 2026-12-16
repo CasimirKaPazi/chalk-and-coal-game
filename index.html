@@ -229,10 +229,12 @@
     </ol>
     <p>To move, click one of your stones, then one of the marked targets. To play the gemstone,
       click it before moving. The two stones of the last move are marked with a grey dot.</p>
-    <p>The opponent button switches between two people at one screen, the bot playing Chalk and
-      the bot playing Coal; it can be switched in the middle of a game. The bot searches about
-      0.7 seconds per decision, judging positions by how many active stones each side has.
-      It also plays the gemstone. Undo takes back the bot's moves together with your last one.</p>
+    <p>The opponent button switches between two people at one screen, the bot playing Chalk,
+      the bot playing Coal, and bot against bot; it can be switched in the middle of a game.
+      The bot searches about 0.7 seconds per decision, judging positions by how many active
+      stones each side has. It also plays the gemstone. Undo takes back the bot's moves together
+      with your last one; in bot against bot it goes one step back and the bots play on from
+      there. To stop watching, switch the opponent button on.</p>
   </details>
 
 </main>
@@ -584,22 +586,32 @@
   let noSwapBack = true;
   const lastBlocked = () => (noSwapBack ? S.lastSwap : null);
 
-  // Bot: null (two people at one screen), or the colour it plays.
-  let botSide = null;
+  // Bots: which colours a bot plays. Modes in the order of the opponent button.
+  const MODES = [
+    { label: 'Opponent: human',   bot: { w: false, b: false } },
+    { label: 'Bot plays Chalk',   bot: { w: true,  b: false } },
+    { label: 'Bot plays Coal',    bot: { w: false, b: true  } },
+    { label: 'Bot against bot',   bot: { w: true,  b: true  } },
+  ];
+  let mode = 0;
+  const isBot = col => MODES[mode].bot[col];
+  const bothBots = () => isBot(W) && isBot(B);
   let thinking = false;
-  const botTurn = () => botSide !== null && !S.over && S.turn === botSide;
+  let gen = 0;          // raised by New game, Undo and the mode button: a search started before is dropped
+  const botTurn = () => !S.over && isBot(S.turn);
 
-  // The bot acts whenever it is its turn; after a double move is armed it moves twice.
+  // A bot acts whenever it is its turn; after a double move is armed it moves twice.
   function botStep() {
     if (!botTurn() || thinking) return;
     thinking = true;
+    const myGen = gen;
     setTimeout(() => {
       const a = botChoose(S, noSwapBack);
       thinking = false;
-      if (!botTurn()) { render(); return; }           // mode or game changed meanwhile
+      if (myGen !== gen || !botTurn()) { render(); return; }   // game or mode changed meanwhile
       if (!a) {
         push();
-        S.over = { win: other(botSide), why: `${NAME[botSide]} (bot) has no legal action.` };
+        S.over = { win: other(S.turn), why: `${NAME[S.turn]} (bot) has no legal action.` };
         render();
       } else if (a[0] === 'double') {
         S.dbl = 2; render();
@@ -683,7 +695,7 @@
       el.innerHTML =
         `<div class="nm">` +
           `<span class="dot ${col}"></span>` +
-          `<span class="cnt">${NAME[col]}${botSide === col ? ' (bot)' : ''} · ${act[col].size} active</span>` +
+          `<span class="cnt">${NAME[col]}${isBot(col) ? ' (bot)' : ''} · ${act[col].size} active</span>` +
           (isTurn ? '<span class="tm">&nbsp;to move</span>' : '') +
         `</div>`;
     }
@@ -798,29 +810,30 @@
   }
   showSwapBackRule();
 
-  // Undo: against the bot, go back to the last position where it was the human's turn.
+  // Undo: against one bot, go back to the last position where it was the human's turn.
+  // Bot against bot: one step back, and the bots play on from there.
   document.getElementById('undo').onclick = () => {
-    if (!hist.length || thinking) return;
+    if (!hist.length) return;
+    gen++;
     S = JSON.parse(hist.pop());
-    while (botSide !== null && S.turn === botSide && hist.length) S = JSON.parse(hist.pop());
+    if (!bothBots()) while (botTurn() && hist.length) S = JSON.parse(hist.pop());
     sel = null;
     render();
   };
 
   document.getElementById('new').onclick = () => {
-    if (thinking) return;
+    gen++;
     push();
     S = fresh();
     sel = null;
     render();
   };
 
-  // Opponent: human -> bot plays Chalk -> bot plays Coal -> human
+  // Opponent: human -> bot plays Chalk -> bot plays Coal -> bot against bot -> human
   document.getElementById('mode').onclick = () => {
-    if (thinking) return;
-    botSide = botSide === null ? W : botSide === W ? B : null;
-    document.getElementById('mode').textContent =
-      botSide === null ? 'Opponent: human' : `Bot plays ${NAME[botSide]}`;
+    gen++;
+    mode = (mode + 1) % MODES.length;
+    document.getElementById('mode').textContent = MODES[mode].label;
     sel = null;
     render();
   };
